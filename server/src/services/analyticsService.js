@@ -6,6 +6,9 @@ import UserTopicProgress from '../models/UserTopicProgress.js';
 import Subject from '../models/Subject.js';
 import Topic from '../models/Topic.js';
 import Revision from '../models/Revision.js';
+import Exam from '../models/Exam.js';
+
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const parseDateFilter = (dateRange, startDateStr, endDateStr) => {
   let startDate = null;
@@ -297,8 +300,33 @@ export const getSubjectPerformance = async (userId, filters = {}) => {
     { $sort: { subjectName: 1 } }
   );
 
-  const subjects = await PYQAttempt.aggregate(pipeline);
-  return { subjects };
+  const attemptedSubjects = await PYQAttempt.aggregate(pipeline);
+
+  if (filters.examId && mongoose.Types.ObjectId.isValid(filters.examId)) {
+    const examSubQuery = { examId: new mongoose.Types.ObjectId(filters.examId), active: { $ne: false } };
+    if (filters.subjectId && mongoose.Types.ObjectId.isValid(filters.subjectId)) {
+      examSubQuery._id = new mongoose.Types.ObjectId(filters.subjectId);
+    }
+    const examSubjects = await Subject.find(examSubQuery).select('name').lean();
+    const attemptMap = new Map(attemptedSubjects.map((s) => [s._id?.toString(), s]));
+
+    const merged = examSubjects.map((sub) => {
+      const existing = attemptMap.get(sub._id.toString());
+      if (existing) return existing;
+      return {
+        _id: sub._id,
+        subjectName: sub.name,
+        attempted: 0,
+        correct: 0,
+        wrong: 0,
+        avgTimeSec: 0,
+        accuracy: 0,
+      };
+    });
+    return { subjects: merged };
+  }
+
+  return { subjects: attemptedSubjects };
 };
 
 export const getTopicPerformance = async (userId, subjectId, filters = {}) => {
@@ -399,6 +427,13 @@ export const getPYQAccuracy = async (userId, filters = {}) => {
 export const getMockTestPerformance = async (userId, filters = {}) => {
   const { startDate, endDate } = parseDateFilter(filters.dateRange, filters.startDate, filters.endDate);
   const matchStage = { userId: new mongoose.Types.ObjectId(userId) };
+
+  if (filters.examId && mongoose.Types.ObjectId.isValid(filters.examId)) {
+    const examDoc = await Exam.findById(filters.examId).select('name').lean();
+    if (examDoc?.name) {
+      matchStage.exam = new RegExp(`^${escapeRegex(examDoc.name)}$`, 'i');
+    }
+  }
 
   if (startDate || endDate) {
     matchStage.date = {};
@@ -514,6 +549,13 @@ export const getScoreTrends = async (userId, days = 90, filters = {}) => {
   const { startDate, endDate } = parseDateFilter(filters.dateRange || `${days}d`, filters.startDate, filters.endDate);
   const matchStage = { userId: new mongoose.Types.ObjectId(userId) };
 
+  if (filters.examId && mongoose.Types.ObjectId.isValid(filters.examId)) {
+    const examDoc = await Exam.findById(filters.examId).select('name').lean();
+    if (examDoc?.name) {
+      matchStage.exam = new RegExp(`^${escapeRegex(examDoc.name)}$`, 'i');
+    }
+  }
+
   if (startDate || endDate) {
     matchStage.date = {};
     if (startDate) matchStage.date.$gte = startDate;
@@ -575,6 +617,21 @@ export const getAccuracyTrends = async (userId, days = 90, filters = {}) => {
 
   return PYQAttempt.aggregate([
     { $match: matchStage },
+    ...(filters.examId && mongoose.Types.ObjectId.isValid(filters.examId)
+      ? [
+          {
+            $lookup: {
+              from: 'pyqs',
+              localField: 'pyqId',
+              foreignField: '_id',
+              as: 'pyq',
+              pipeline: [{ $project: { examId: 1 } }],
+            },
+          },
+          { $unwind: '$pyq' },
+          { $match: { 'pyq.examId': new mongoose.Types.ObjectId(filters.examId) } },
+        ]
+      : []),
     {
       $group: {
         _id: { $dateToString: { format: '%Y-%U', date: '$createdAt' } },

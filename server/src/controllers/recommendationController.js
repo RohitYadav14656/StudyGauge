@@ -8,7 +8,9 @@ export const getRecommendations = async (req, res, next) => {
 
     let targetExamId = examId;
     if (!targetExamId) {
-      const activeExam = await UserExam.findOne({ userId, status: 'active' }).lean();
+      const activeExam = await UserExam.findOne({ userId, status: 'active' })
+        .sort({ updatedAt: -1 })
+        .lean();
       if (activeExam?.examId) {
         targetExamId = activeExam.examId.toString();
       }

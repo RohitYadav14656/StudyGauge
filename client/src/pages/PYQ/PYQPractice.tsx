@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { pyqService, PYQAttemptResponse, PYQStatsData } from '../../services/pyqService';
+import { getExams, getUserExams } from '../../services/examService';
 
 const PYQPractice = () => {
   const [activeTab, setActiveTab] = useState<'all' | 'bookmarks' | 'revision' | 'attempts'>('all');
@@ -7,6 +8,10 @@ const PYQPractice = () => {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
+
+  const [examsList, setExamsList] = useState<any[]>([]);
+  const [selectedExamId, setSelectedExamId] = useState<string>('');
+  const [examsLoaded, setExamsLoaded] = useState(false);
 
   const [filters, setFilters] = useState({
     difficulty: '',
@@ -21,12 +26,35 @@ const PYQPractice = () => {
   const [activeQuestion, setActiveQuestion] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchStats();
+    const initExams = async () => {
+      try {
+        const [allExams, userExams] = await Promise.all([
+          getExams().catch(() => []),
+          getUserExams().catch(() => []),
+        ]);
+        const exams = Array.isArray(allExams) ? allExams : [];
+        setExamsList(exams);
+        if (Array.isArray(userExams) && userExams.length > 0 && userExams[0]?.examId?._id) {
+          setSelectedExamId(userExams[0].examId._id);
+        }
+      } catch (err) {
+        console.error('Failed to load exams for Question Bank', err);
+      } finally {
+        setExamsLoaded(true);
+      }
+    };
+    initExams();
   }, []);
 
   useEffect(() => {
+    if (!examsLoaded) return;
+    fetchStats();
+  }, [selectedExamId, examsLoaded]);
+
+  useEffect(() => {
+    if (!examsLoaded) return;
     fetchPYQs();
-  }, [page, filters, activeTab]);
+  }, [page, filters, activeTab, selectedExamId, examsLoaded]);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
@@ -43,7 +71,7 @@ const PYQPractice = () => {
 
   const fetchStats = async () => {
     try {
-      const res = await pyqService.getPYQStats();
+      const res = await pyqService.getPYQStats(selectedExamId || undefined);
       if (res.success) setStats(res.data);
     } catch (err) {
       console.error('Failed to fetch stats', err);
@@ -66,6 +94,7 @@ const PYQPractice = () => {
         const data = await pyqService.getPYQs({
           page,
           limit,
+          examId: selectedExamId || undefined,
           difficulty: filters.difficulty || undefined,
           year: filters.year ? Number(filters.year) : undefined,
           search: filters.search || undefined,
@@ -165,6 +194,25 @@ const PYQPractice = () => {
           <p className="text-slate-500 text-sm mt-1">
             Solve chapter-wise previous year exam questions with timer, detailed explanations, and review flags.
           </p>
+        </div>
+
+        <div className="flex items-center gap-2 bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Exam:</span>
+          <select
+            value={selectedExamId}
+            onChange={(e) => {
+              setSelectedExamId(e.target.value);
+              setPage(1);
+            }}
+            className="text-sm font-bold text-slate-900 bg-transparent outline-none cursor-pointer"
+          >
+            <option value="">All Exams</option>
+            {examsList.map((exam) => (
+              <option key={exam._id} value={exam._id}>
+                {exam.name}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

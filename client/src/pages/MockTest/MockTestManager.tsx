@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { mockTestService, MockTestData } from '../../services/mockTestService';
+import { getExams, getUserExams } from '../../services/examService';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 
 const MockTestManager: React.FC = () => {
@@ -7,6 +8,21 @@ const MockTestManager: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const [examsList, setExamsList] = useState<any[]>([]);
+  const [showQuizModal, setShowQuizModal] = useState(false);
+  const [quizExamId, setQuizExamId] = useState('');
+  const [quizCount, setQuizCount] = useState(5);
+  const [quizStage, setQuizStage] = useState<'setup' | 'running' | 'result'>('setup');
+  const [quizLoading, setQuizLoading] = useState(false);
+  const [quizError, setQuizError] = useState('');
+  const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+  const [quizExamName, setQuizExamName] = useState('');
+  const [currentQIdx, setCurrentQIdx] = useState(0);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [secondsLeft, setSecondsLeft] = useState(600);
+  const [totalQuizSeconds, setTotalQuizSeconds] = useState(600);
+  const [quizResult, setQuizResult] = useState<any>(null);
 
   const [filterExam, setFilterExam] = useState('All');
   const [filterDateRange, setFilterDateRange] = useState('All');
@@ -31,7 +47,105 @@ const MockTestManager: React.FC = () => {
 
   useEffect(() => {
     fetchMockTests();
+    const loadExams = async () => {
+      try {
+        const [allExams, userExams] = await Promise.all([
+          getExams().catch(() => []),
+          getUserExams().catch(() => []),
+        ]);
+        const exams = Array.isArray(allExams) ? allExams : [];
+        setExamsList(exams);
+        if (Array.isArray(userExams) && userExams.length > 0 && userExams[0]?.examId?._id) {
+          setQuizExamId(userExams[0].examId._id);
+        } else if (exams.length > 0) {
+          setQuizExamId(exams[0]._id);
+        }
+      } catch (err) {
+        console.error('Error loading exams', err);
+      }
+    };
+    loadExams();
   }, []);
+
+  useEffect(() => {
+    if (!showQuizModal || quizStage !== 'running') return;
+    if (secondsLeft <= 0) {
+      handleSubmitQuickQuiz();
+      return;
+    }
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => prev - 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showQuizModal, quizStage, secondsLeft]);
+
+  const handleOpenQuickQuiz = () => {
+    setQuizStage('setup');
+    setQuizError('');
+    setQuizResult(null);
+    setSelectedAnswers({});
+    setCurrentQIdx(0);
+    setShowQuizModal(true);
+  };
+
+  const handleStartQuickQuiz = async () => {
+    if (!quizExamId) {
+      setQuizError('Please select an exam.');
+      return;
+    }
+    try {
+      setQuizLoading(true);
+      setQuizError('');
+      const res = await mockTestService.getQuickQuiz(quizExamId, quizCount);
+      if (!res.questions || res.questions.length === 0) {
+        setQuizError('No questions available for this exam yet.');
+        return;
+      }
+      const totalSecs = (res.durationMinutes || 10) * 60;
+      setQuizQuestions(res.questions);
+      setQuizExamName(res.exam?.name || 'Exam');
+      setTotalQuizSeconds(totalSecs);
+      setSecondsLeft(totalSecs);
+      setSelectedAnswers({});
+      setCurrentQIdx(0);
+      setQuizStage('running');
+    } catch (err: any) {
+      setQuizError(err.response?.data?.message || 'Failed to load mock test questions.');
+    } finally {
+      setQuizLoading(false);
+    }
+  };
+
+  const handleSubmitQuickQuiz = async () => {
+    if (quizLoading || quizStage !== 'running') return;
+    try {
+      setQuizLoading(true);
+      setQuizError('');
+      const timeSpent = Math.max(10, totalQuizSeconds - secondsLeft);
+      const answers = quizQuestions.map((q) => ({
+        pyqId: q._id,
+        selectedOptionIndex: selectedAnswers[q._id] !== undefined ? selectedAnswers[q._id] : -1,
+      }));
+      const res = await mockTestService.submitQuickQuiz({
+        examId: quizExamId,
+        answers,
+        totalTimeTakenSeconds: timeSpent,
+      });
+      setQuizResult(res);
+      setQuizStage('result');
+      await fetchMockTests();
+    } catch (err: any) {
+      setQuizError(err.response?.data?.message || 'Failed to submit mock test.');
+    } finally {
+      setQuizLoading(false);
+    }
+  };
+
+  const formatTimer = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   const fetchMockTests = async () => {
     try {
@@ -188,13 +302,22 @@ const MockTestManager: React.FC = () => {
           </p>
         </div>
 
-        <button 
-          onClick={() => setShowAddModal(true)}
-          className="sg-btn-primary px-5 py-2.5 text-sm font-bold"
-        >
-          <span>+</span>
-          <span>Record Test Attempt</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            onClick={handleOpenQuickQuiz}
+            className="sg-btn-primary px-5 py-2.5 text-sm font-bold"
+          >
+            <span>⚡</span>
+            <span>Take Quick Mock Test</span>
+          </button>
+          <button 
+            onClick={() => setShowAddModal(true)}
+            className="sg-btn-secondary px-5 py-2.5 text-sm font-bold"
+          >
+            <span>+</span>
+            <span>Record Test Attempt</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -655,6 +778,302 @@ const MockTestManager: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showQuizModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl my-8 overflow-hidden">
+            <div className="flex justify-between items-center p-5 border-b border-slate-100 bg-slate-50">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  {quizStage === 'setup' && '⚡ Quick Exam Mock Test'}
+                  {quizStage === 'running' && `📝 ${quizExamName} Quick Mock Test`}
+                  {quizStage === 'result' && `🏆 ${quizExamName} Mock Test Results`}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {quizStage === 'setup' && 'Take a timed mini mock test tailored to your target exam.'}
+                  {quizStage === 'running' && `Question ${currentQIdx + 1} of ${quizQuestions.length}`}
+                  {quizStage === 'result' && 'Your score and topic breakdown have been saved to Analytics.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                {quizStage === 'running' && (
+                  <span className={`px-3 py-1 rounded-lg text-xs font-extrabold border ${secondsLeft < 60 ? 'bg-red-50 text-red-600 border-red-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                    ⏱ {formatTimer(secondsLeft)}
+                  </span>
+                )}
+                <button
+                  onClick={() => setShowQuizModal(false)}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-900 font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 max-h-[75vh] overflow-y-auto">
+              {quizError && (
+                <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {quizError}
+                </div>
+              )}
+
+              {quizStage === 'setup' && (
+                <div className="space-y-5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Select Target Exam
+                    </label>
+                    <select
+                      value={quizExamId}
+                      onChange={(e) => setQuizExamId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 text-sm font-semibold outline-none focus:border-emerald-700"
+                    >
+                      {examsList.map((ex) => (
+                        <option key={ex._id} value={ex._id}>
+                          {ex.name} — {ex.description}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Number of Questions
+                    </label>
+                    <div className="flex gap-3">
+                      {[5, 8, 10].map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => setQuizCount(cnt)}
+                          className={`px-4 py-2 rounded-xl text-xs font-bold border ${
+                            quizCount === cnt
+                              ? 'bg-emerald-900 text-white border-emerald-900'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          {cnt} Questions ({cnt * 2} mins)
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+                    <div className="font-bold text-slate-800">Marking Scheme & Sync</div>
+                    <p>• +4 marks for each correct answer, -1 mark for each wrong answer.</p>
+                    <p>• Results automatically update your Mock Test History, Analytics, and Recommendations.</p>
+                  </div>
+
+                  <div className="flex justify-end gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuizModal(false)}
+                      className="sg-btn-secondary text-xs py-2 px-4"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStartQuickQuiz}
+                      disabled={quizLoading}
+                      className="sg-btn-primary text-xs py-2 px-5 disabled:opacity-50"
+                    >
+                      {quizLoading ? 'Loading Questions...' : 'Start Mock Test →'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {quizStage === 'running' && quizQuestions[currentQIdx] && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap gap-2">
+                    {quizQuestions.map((q, idx) => {
+                      const isAnswered = selectedAnswers[q._id] !== undefined;
+                      const isCurrent = idx === currentQIdx;
+                      return (
+                        <button
+                          key={q._id}
+                          type="button"
+                          onClick={() => setCurrentQIdx(idx)}
+                          className={`w-8 h-8 rounded-lg text-xs font-bold border ${
+                            isCurrent
+                              ? 'bg-emerald-900 text-white border-emerald-900'
+                              : isAnswered
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                              : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-4">
+                    <div className="flex flex-wrap gap-2 items-center">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700">
+                        {quizQuestions[currentQIdx].subjectName}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600">
+                        {quizQuestions[currentQIdx].topicName}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 uppercase">
+                        {quizQuestions[currentQIdx].difficulty}
+                      </span>
+                    </div>
+
+                    <p className="text-base font-bold text-slate-900 leading-relaxed">
+                      {currentQIdx + 1}. {quizQuestions[currentQIdx].questionText}
+                    </p>
+
+                    <div className="space-y-2.5">
+                      {quizQuestions[currentQIdx].options.map((opt: any, oIdx: number) => {
+                        const isSelected = selectedAnswers[quizQuestions[currentQIdx]._id] === oIdx;
+                        return (
+                          <button
+                            key={oIdx}
+                            type="button"
+                            onClick={() =>
+                              setSelectedAnswers((prev) => ({
+                                ...prev,
+                                [quizQuestions[currentQIdx]._id]: oIdx,
+                              }))
+                            }
+                            className={`w-full text-left p-3.5 rounded-xl border text-sm font-medium flex items-center gap-3 ${
+                              isSelected
+                                ? 'bg-emerald-50 border-emerald-800 text-emerald-950 font-bold'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span
+                              className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold border ${
+                                isSelected
+                                  ? 'bg-emerald-900 text-white border-emerald-900'
+                                  : 'bg-slate-100 text-slate-600 border-slate-300'
+                              }`}
+                            >
+                              {String.fromCharCode(65 + oIdx)}
+                            </span>
+                            <span>{opt.text}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between items-center pt-2">
+                    <button
+                      type="button"
+                      disabled={currentQIdx === 0}
+                      onClick={() => setCurrentQIdx((p) => Math.max(0, p - 1))}
+                      className="sg-btn-secondary text-xs py-2 px-4 disabled:opacity-40"
+                    >
+                      ← Previous
+                    </button>
+
+                    <div className="flex gap-3">
+                      {currentQIdx < quizQuestions.length - 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => setCurrentQIdx((p) => p + 1)}
+                          className="sg-btn-primary text-xs py-2 px-5"
+                        >
+                          Next →
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={quizLoading}
+                          onClick={handleSubmitQuickQuiz}
+                          className="sg-btn-primary text-xs py-2 px-5 disabled:opacity-50"
+                        >
+                          {quizLoading ? 'Submitting...' : 'Submit Mock Test ✓'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {quizStage === 'result' && quizResult && (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                      <div className="text-xs font-bold text-emerald-800 uppercase">Score</div>
+                      <div className="text-2xl font-extrabold text-emerald-950 mt-1">
+                        {quizResult.mockTest?.obtainedMarks}/{quizResult.mockTest?.totalMarks}
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                      <div className="text-xs font-bold text-slate-500 uppercase">Correct</div>
+                      <div className="text-2xl font-extrabold text-teal-700 mt-1">
+                        {quizResult.mockTest?.correct}
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                      <div className="text-xs font-bold text-slate-500 uppercase">Wrong</div>
+                      <div className="text-2xl font-extrabold text-red-600 mt-1">
+                        {quizResult.mockTest?.wrong}
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                      <div className="text-xs font-bold text-slate-500 uppercase">Accuracy</div>
+                      <div className="text-2xl font-extrabold text-slate-900 mt-1">
+                        {quizResult.mockTest?.questionsAttempted > 0
+                          ? Math.round((quizResult.mockTest.correct / quizResult.mockTest.questionsAttempted) * 100)
+                          : 0}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h4 className="text-sm font-bold text-slate-900">Answer Review</h4>
+                    {(quizResult.review || []).map((item: any, idx: number) => (
+                      <div key={item.pyqId} className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+                        <div className="flex justify-between items-start gap-2">
+                          <p className="text-sm font-bold text-slate-900">
+                            {idx + 1}. {item.questionText}
+                          </p>
+                          <span
+                            className={`px-2 py-0.5 rounded text-xs font-bold shrink-0 ${
+                              item.selectedOptionIndex < 0
+                                ? 'bg-slate-100 text-slate-600'
+                                : item.isCorrect
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-red-100 text-red-700'
+                            }`}
+                          >
+                            {item.selectedOptionIndex < 0 ? 'Skipped' : item.isCorrect ? 'Correct' : 'Wrong'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          Correct Answer:{' '}
+                          <span className="font-bold text-emerald-800">
+                            {item.options[item.correctOptionIndex]}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                          💡 {item.explanation}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuizModal(false)}
+                      className="sg-btn-primary text-xs py-2 px-5"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

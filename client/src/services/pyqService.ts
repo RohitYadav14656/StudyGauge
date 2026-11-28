@@ -89,8 +89,11 @@ export const pyqService = {
     return response.data;
   },
 
-  getPYQStats: async (): Promise<{ success: boolean; data: PYQStatsData }> => {
-    const response = await axios.get('/api/pyqs/stats', getHeaders());
+  getPYQStats: async (examId?: string): Promise<{ success: boolean; data: PYQStatsData }> => {
+    const response = await axios.get('/api/pyqs/stats', {
+      params: examId ? { examId } : undefined,
+      ...getHeaders(),
+    });
     return response.data;
   },
 

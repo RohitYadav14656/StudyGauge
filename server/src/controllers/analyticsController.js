@@ -15,17 +15,20 @@ import {
 import { getUserReadinessData } from '../services/readinessService.js';
 import UserExam from '../models/UserExam.js';
 
+const resolveTargetExamId = async (userId, examId) => {
+  if (examId) return examId;
+  const activeExam = await UserExam.findOne({ userId, status: 'active' })
+    .sort({ updatedAt: -1 })
+    .lean();
+  return activeExam?.examId ? activeExam.examId.toString() : undefined;
+};
+
 export const getOverview = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { dateRange, examId, subjectId, startDate, endDate } = req.query;
 
-    let targetExamId = examId;
-    if (!targetExamId) {
-      const activeExam = await UserExam.findOne({ userId, status: 'active' }).lean();
-      targetExamId = activeExam?.examId;
-    }
-
+    const targetExamId = await resolveTargetExamId(userId, examId);
     const filters = { dateRange, examId: targetExamId, subjectId, startDate, endDate };
 
     const [studyHours, consistency, syllabusCompletion, pyqAccuracy, mockTestPerf, topicAnalytics] =
@@ -59,7 +62,8 @@ export const getSubjects = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { dateRange, examId, subjectId, startDate, endDate } = req.query;
-    const filters = { dateRange, examId, subjectId, startDate, endDate };
+    const targetExamId = await resolveTargetExamId(userId, examId);
+    const filters = { dateRange, examId: targetExamId, subjectId, startDate, endDate };
 
     const subjectPerformance = await getSubjectPerformance(userId, filters);
 
@@ -76,7 +80,8 @@ export const getTopics = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { dateRange, examId, subjectId, startDate, endDate, classification } = req.query;
-    const filters = { dateRange, examId, subjectId, startDate, endDate, classification };
+    const targetExamId = await resolveTargetExamId(userId, examId);
+    const filters = { dateRange, examId: targetExamId, subjectId, startDate, endDate, classification };
 
     const topicAnalytics = await getTopicAnalyticsWithWeaknessEngine(userId, filters);
 
@@ -94,7 +99,8 @@ export const getTests = async (req, res, next) => {
     const userId = req.user._id;
     const { dateRange, examId, subjectId, startDate, endDate, days: daysParam } = req.query;
     const days = Math.min(365, Math.max(7, Number(daysParam) || 90));
-    const filters = { dateRange: dateRange || `${days}d`, examId, subjectId, startDate, endDate };
+    const targetExamId = await resolveTargetExamId(userId, examId);
+    const filters = { dateRange: dateRange || `${days}d`, examId: targetExamId, subjectId, startDate, endDate };
 
     const [mockTestPerf, scoreTrends, accuracyTrends, pyqAccuracy] =
       await Promise.all([
@@ -126,7 +132,8 @@ export const getStudy = async (req, res, next) => {
 
     const effectiveDateRange = dateRange || period || '30d';
     const days = Math.min(365, Math.max(7, Number(daysParam) || (effectiveDateRange === '7d' ? 7 : 30)));
-    const filters = { dateRange: effectiveDateRange, examId, subjectId, startDate, endDate };
+    const targetExamId = await resolveTargetExamId(userId, examId);
+    const filters = { dateRange: effectiveDateRange, examId: targetExamId, subjectId, startDate, endDate };
 
     const [studyHours, dailyBreakdown, consistency, typeDistribution] =
       await Promise.all([
@@ -156,11 +163,7 @@ export const getReadinessScore = async (req, res, next) => {
     const userId = req.user._id;
     const { examId } = req.query;
 
-    let targetExamId = examId;
-    if (!targetExamId) {
-      const activeExam = await UserExam.findOne({ userId, status: 'active' }).lean();
-      targetExamId = activeExam?.examId;
-    }
+    const targetExamId = await resolveTargetExamId(userId, examId);
 
     const readinessResult = await getUserReadinessData(userId, targetExamId);
 

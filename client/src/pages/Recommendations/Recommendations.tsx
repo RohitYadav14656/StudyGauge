@@ -4,6 +4,7 @@ import {
   recommendationService,
   RecommendationItem,
 } from '../../services/recommendationService';
+import { getExams, getUserExams } from '../../services/examService';
 
 const Recommendations: React.FC = () => {
   const [recommendations, setRecommendations] = useState<RecommendationItem[]>([]);
@@ -11,12 +12,37 @@ const Recommendations: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [availableTime, setAvailableTime] = useState<number>(60);
   const [selectedLevel, setSelectedLevel] = useState<string>('ALL');
+  const [examsList, setExamsList] = useState<any[]>([]);
+  const [selectedExamId, setSelectedExamId] = useState<string>('');
+  const [examsLoaded, setExamsLoaded] = useState(false);
+
+  useEffect(() => {
+    const initExams = async () => {
+      try {
+        const [allExams, userExams] = await Promise.all([
+          getExams().catch(() => []),
+          getUserExams().catch(() => []),
+        ]);
+        const exams = Array.isArray(allExams) ? allExams : [];
+        setExamsList(exams);
+        if (Array.isArray(userExams) && userExams.length > 0 && userExams[0]?.examId?._id) {
+          setSelectedExamId(userExams[0].examId._id);
+        }
+      } catch (err) {
+        console.error('Failed to load exams for recommendations', err);
+      } finally {
+        setExamsLoaded(true);
+      }
+    };
+    initExams();
+  }, []);
 
   const fetchRecommendations = async () => {
     try {
       setLoading(true);
       setError(null);
       const res = await recommendationService.getRecommendations({
+        examId: selectedExamId || undefined,
         availableTime,
         limit: 15,
       });
@@ -31,8 +57,9 @@ const Recommendations: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!examsLoaded) return;
     fetchRecommendations();
-  }, [availableTime]);
+  }, [availableTime, selectedExamId, examsLoaded]);
 
   const filteredRecs = recommendations.filter((rec) => {
     if (selectedLevel === 'ALL') return true;
@@ -69,6 +96,22 @@ const Recommendations: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 ">
+            <span className="text-xs font-semibold text-slate-500">Exam:</span>
+            <select
+              value={selectedExamId}
+              onChange={(e) => setSelectedExamId(e.target.value)}
+              className="text-xs font-bold text-slate-800 bg-transparent outline-none cursor-pointer"
+            >
+              <option value="">All Exams</option>
+              {examsList.map((exam) => (
+                <option key={exam._id} value={exam._id}>
+                  {exam.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 ">
             <span className="text-xs font-semibold text-slate-500">Available Time:</span>
             <select

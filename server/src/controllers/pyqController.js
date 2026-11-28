@@ -248,15 +248,22 @@ export const attemptPYQ = async (req, res, next) => {
 export const getPYQStats = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { examId } = req.query;
+    const examFilterStage = examId && mongoose.Types.ObjectId.isValid(examId)
+      ? [{ $match: { 'pyq.examId': new mongoose.Types.ObjectId(examId) } }]
+      : [];
 
     const [overallStats] = await PYQAttempt.aggregate([
       { $match: { userId } },
+      { $lookup: { from: 'pyqs', localField: 'pyqId', foreignField: '_id', as: 'pyq', pipeline: [{ $project: { examId: 1 } }] } },
+      { $unwind: '$pyq' },
+      ...examFilterStage,
       {
         $group: {
           _id: null,
-          totalAttempted: { $sum: 1 },
+          totalAttempted: { $sum: { $cond: [{ $gte: ['$selectedOptionIndex', 0] }, 1, 0] } },
           correct: { $sum: { $cond: ['$isCorrect', 1, 0] } },
-          wrong: { $sum: { $cond: ['$isCorrect', 0, 1] } },
+          wrong: { $sum: { $cond: [{ $and: [{ $gte: ['$selectedOptionIndex', 0] }, { $eq: ['$isCorrect', false] }] }, 1, 0] } },
           totalBookmarked: { $sum: { $cond: ['$bookmarked', 1, 0] } },
           totalRevision: { $sum: { $cond: ['$markedForRevision', 1, 0] } },
           avgTimeTaken: { $avg: '$timeTakenSeconds' },
@@ -272,10 +279,11 @@ export const getPYQStats = async (req, res, next) => {
           localField: 'pyqId',
           foreignField: '_id',
           as: 'pyq',
-          pipeline: [{ $project: { subjectId: 1 } }],
+          pipeline: [{ $project: { subjectId: 1, examId: 1 } }],
         },
       },
       { $unwind: '$pyq' },
+      ...examFilterStage,
       {
         $lookup: {
           from: 'subjects',

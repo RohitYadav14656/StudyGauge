@@ -45,5 +45,22 @@ export const mockTestService = {
   createMockTest: async (data: Partial<MockTestData>) => {
     const res = await axios.post('/api/mock-tests', data, getHeaders());
     return res.data;
-  }
+  },
+
+  getQuickQuiz: async (examId?: string, count = 5) => {
+    const res = await axios.get('/api/mock-tests/quiz', {
+      params: { examId, count },
+      ...getHeaders(),
+    });
+    return res.data;
+  },
+
+  submitQuickQuiz: async (payload: {
+    examId: string;
+    answers: Array<{ pyqId: string; selectedOptionIndex: number; timeTakenSeconds?: number }>;
+    totalTimeTakenSeconds: number;
+  }) => {
+    const res = await axios.post('/api/mock-tests/submit-quiz', payload, getHeaders());
+    return res.data;
+  },
 };

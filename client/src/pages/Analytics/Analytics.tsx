@@ -16,7 +16,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { analyticsService, AnalyticsFilterParams } from '../../services/analyticsService';
-import { getExams } from '../../services/examService';
+import { getExams, getUserExams } from '../../services/examService';
 import { getSubjects } from '../../services/syllabusService';
 
 const COLORS = {
@@ -43,6 +43,7 @@ const Analytics: React.FC = () => {
 
   const [examsList, setExamsList] = useState<any[]>([]);
   const [subjectsList, setSubjectsList] = useState<any[]>([]);
+  const [filtersReady, setFiltersReady] = useState(false);
 
   const [overviewData, setOverviewData] = useState<any>(null);
   const [subjectsData, setSubjectsData] = useState<any>(null);
@@ -53,26 +54,35 @@ const Analytics: React.FC = () => {
   useEffect(() => {
     const fetchOptions = async () => {
       try {
-        const [examRes, subjectRes] = await Promise.all([
+        const [examRes, subjectRes, userExamsRes] = await Promise.all([
           getExams().catch(() => ({ data: [] })),
           getSubjects().catch(() => ({ data: [] })),
+          getUserExams().catch(() => []),
         ]);
 
         const exams = Array.isArray(examRes) ? examRes : examRes.data || [];
         const subjects = Array.isArray(subjectRes) ? subjectRes : subjectRes.data || [];
+        const userExams = Array.isArray(userExamsRes) ? userExamsRes : [];
 
         setExamsList(exams);
         setSubjectsList(subjects);
+
+        if (userExams.length > 0 && userExams[0]?.examId?._id) {
+          setSelectedExamId(userExams[0].examId._id);
+        }
       } catch (err) {
         console.error('Failed to load filter options', err);
+      } finally {
+        setFiltersReady(true);
       }
     };
     fetchOptions();
   }, []);
 
   useEffect(() => {
+    if (!filtersReady) return;
     loadAnalytics();
-  }, [dateRange, selectedExamId, selectedSubjectId]);
+  }, [dateRange, selectedExamId, selectedSubjectId, filtersReady]);
 
   const loadAnalytics = async () => {
     try {
@@ -215,7 +225,10 @@ const Analytics: React.FC = () => {
 
             <select
               value={selectedExamId}
-              onChange={(e) => setSelectedExamId(e.target.value)}
+              onChange={(e) => {
+                setSelectedExamId(e.target.value);
+                setSelectedSubjectId('');
+              }}
               className="px-3 py-2 bg-white border border-slate-200 rounded-xl font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">🎯 All Exams</option>
@@ -232,11 +245,13 @@ const Analytics: React.FC = () => {
               className="px-3 py-2 bg-white border border-slate-200 rounded-xl font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">📚 All Subjects</option>
-              {subjectsList.map((sub) => (
-                <option key={sub._id} value={sub._id}>
-                  {sub.name}
-                </option>
-              ))}
+              {subjectsList
+                .filter((sub) => !selectedExamId || (sub.examId?._id || sub.examId) === selectedExamId)
+                .map((sub) => (
+                  <option key={sub._id} value={sub._id}>
+                    {sub.name}
+                  </option>
+                ))}
             </select>
           </div>
 
